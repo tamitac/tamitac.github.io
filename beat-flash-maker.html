@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0b1020">
+<title>BEAT FLASH MAKER</title>
+<style>
+:root{color-scheme:dark;--bg:#0b1020;--panel:#151d31;--line:#293550;--muted:#9eabc4;--accent:#80f0c0}
+*{box-sizing:border-box}body{margin:0;background:linear-gradient(160deg,#101a2e,#080c17 65%);color:#f4f7ff;font:15px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:900px;margin:auto;padding:22px 16px 50px}
+header{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:18px}
+h1{font-size:clamp(22px,5vw,32px);letter-spacing:.08em;margin:0} .tag{font-size:11px;color:#08150f;background:var(--accent);padding:5px 9px;border-radius:99px;font-weight:800}
+p.sub{color:var(--muted);margin:5px 0 18px}
+.card{background:rgba(21,29,49,.94);border:1px solid var(--line);border-radius:16px;padding:16px;margin:13px 0;box-shadow:0 12px 30px #0002}
+h2{font-size:15px;margin:0 0 12px;color:#dce7ff;letter-spacing:.04em}
+.file{display:block;width:100%;padding:13px;border:1px dashed #52617e;border-radius:12px;background:#10182a;color:#fff}
+.row{display:flex;gap:12px;align-items:center;flex-wrap:wrap}.row>*{flex:1}
+label{display:block;color:var(--muted);font-size:12px;margin-bottom:5px}
+input[type=number],input[type=text],select{width:100%;background:#0d1424;border:1px solid #35435f;color:white;border-radius:9px;padding:11px;font-size:16px}
+input[type=range]{width:100%;accent-color:var(--accent)}
+button{border:0;border-radius:10px;padding:12px 15px;font-weight:750;font-size:14px;background:var(--accent);color:#07130e;cursor:pointer}
+button.secondary{background:#273550;color:#eef4ff;border:1px solid #3b4a68}
+button:disabled{opacity:.4;cursor:not-allowed}
+.controls{display:flex;gap:9px;flex-wrap:wrap}.controls button{flex:1;min-width:110px}
+.preview{background:#05070c;border-radius:13px;overflow:hidden;position:relative}
+canvas{display:block;width:100%;height:auto;aspect-ratio:9/16;background:#05070c}
+.status{font-size:12px;color:var(--muted);margin-top:8px;min-height:18px}
+.big{font-size:28px;font-weight:850;letter-spacing:.05em}
+.meter{height:8px;border-radius:99px;background:#27334a;overflow:hidden}.meter>i{display:block;height:100%;width:0;background:var(--accent)}
+.small{font-size:12px;color:var(--muted)}.check{display:flex;align-items:center;gap:8px;color:#dbe5f8;font-size:14px;margin:8px 0}.check input{accent-color:var(--accent);width:18px;height:18px}
+a{color:var(--accent)}audio{width:100%;margin-top:10px}
+footer{font-size:11px;color:#8290aa;margin-top:20px}
+@media(min-width:700px){.layout{display:grid;grid-template-columns:1fr 320px;gap:14px;align-items:start}.sticky{position:sticky;top:12px}}
+</style>
+</head>
+<body>
+<main>
+<header><div><h1>BEAT FLASH MAKER</h1><p class="sub">音に合わせて、光とクリックを刻む。</p></div><span class="tag">BETA 1.0</span></header>
+<div class="layout">
+<section>
+ <div class="card">
+  <h2>01 / AUDIO SOURCE</h2>
+  <label class="file" for="audioFile" style="cursor:pointer;text-align:center;font-size:15px;color:#fff">
+   <strong>＋ WAV / MP3 ファイルを選択</strong><br>
+   <span class="small">.wav / .mp3 対応 ・ 音源はブラウザ内で読み込み</span>
+  </label>
+  <input class="file" id="audioFile" type="file" accept=".wav,.mp3,audio/wav,audio/x-wav,audio/wave,audio/mpeg" style="display:none">
+  <div class="status" id="fileStatus">WAVまたはMP3音源を選択してください。</div>
+  <audio id="audioPlayer" controls hidden></audio>
+  <div class="controls" style="margin-top:12px"><button id="analyzeBtn" disabled>♫ BPMを解析</button><button class="secondary" id="tapBtn">TAP TEMPO</button></div>
+  <div class="small" id="analysisStatus" style="margin-top:9px">自動解析は目安です。曲の途中でテンポが変わる場合は手動調整してください。</div>
+ </div>
+ <div class="card">
+  <h2>02 / BEAT SETTINGS</h2>
+  <div class="row">
+   <div><label for="bpm">BPM</label><input id="bpm" type="number" min="40" max="240" step=".1" value="165"></div>
+   <div><label for="offset">最初の拍の位置（秒）</label><input id="offset" type="number" min="0" step=".001" value="0"></div>
+  </div>
+  <div style="margin-top:14px"><label for="flash">フラッシュ時間 <b id="flashVal">2</b> フレーム</label><input id="flash" type="range" min="1" max="8" value="2"></div>
+  <div class="row" style="margin-top:10px">
+   <div><label for="fps">書き出しFPS</label><select id="fps"><option>30</option><option>60</option></select></div>
+   <div><label for="countIn">開始カウント</label><select id="countIn"><option value="0">なし</option><option value="1">1小節</option><option value="2">2小節</option></select></div>
+  </div>
+  <div class="small" style="margin-top:9px">拍間隔：<b id="interval">363.6 ms</b>　|　1小節：<b id="barTime">1.455 秒</b></div>
+  <div class="status">「最初の拍の位置」は、音源開始から最初に光らせたい拍までの秒数です。</div>
+ </div>
+ <div class="card">
+  <h2>03 / DISPLAY & SOUND</h2>
+  <label class="check"><input type="checkbox" id="flashOn" checked> 白フラッシュ</label>
+  <label class="check"><input type="checkbox" id="clickOn" checked> クリック音</label>
+  <label class="check"><input type="checkbox" id="beatOn" checked> 拍番号（1・2・3・4）</label>
+  <label class="check"><input type="checkbox" id="barOn" checked> 小節番号</label>
+  <label class="check"><input type="checkbox" id="bpmOn" checked> BPM表示</label>
+  <label class="check"><input type="checkbox" id="musicOn" checked> 元の楽曲も動画に含める</label>
+  <div class="row" style="margin-top:12px">
+   <div><label for="clickTone">クリック音の種類</label><select id="clickTone"><option value="high">高いクリック</option><option value="wood">ウッドブロック</option><option value="beep">電子ビープ</option></select></div>
+   <div><label for="clickVol">クリック音量</label><input id="clickVol" type="range" min="0" max="100" value="55"></div>
+  </div>
+ </div>
+ <div class="card">
+  <h2>04 / EXPORT</h2>
+  <div class="controls"><button id="playBtn" disabled>▶ プレビュー再生</button><button class="secondary" id="stopBtn" disabled>■ 停止</button></div>
+  <div class="meter" style="margin-top:14px"><i id="progress"></i></div>
+  <div class="status" id="playStatus">音源を読み込むとプレビューできます。</div>
+  <button id="exportBtn" disabled style="width:100%;margin-top:12px">動画を書き出す（MP4 / WebM）</button>
+  <div class="status" id="exportStatus">書き出し形式はブラウザの対応状況によって変わります。</div>
+ </div>
+</section>
+<aside class="sticky">
+ <div class="card">
+  <h2>LIVE PREVIEW / 9:16</h2>
+  <div class="preview"><canvas id="screen" width="540" height="960"></canvas></div>
+  <div class="status" id="beatStatus">READY</div>
+ </div>
+ <div class="card">
+  <h2>HOW TO USE</h2>
+  <ol class="small" style="padding-left:19px;line-height:1.8">
+   <li>音源を読み込む</li><li>BPMを解析して確認</li><li>必要ならBPM・開始位置を調整</li><li>プレビューで同期を確認</li><li>動画を書き出してCapCutへ</li>
+  </ol>
+ </div>
+</aside>
+</div>
+<footer>注意：自動BPM検出は推定値です。ハーフテンポ／ダブルテンポや変拍子、テンポ変化のある曲では手動調整してください。iPhoneではブラウザによって動画書き出し形式に制限があります。</footer>
+</main>
+<script>
+(()=> {
+const $=id=>document.getElementById(id);
+const audio=$('audioPlayer'), canvas=$('screen'), ctx=canvas.getContext('2d');
+let file=null, buffer=null, objectUrl=null, raf=0, startedAt=0, pausedAt=0, audioCtx=null, sourceNode=null, mediaDest=null, recorder=null, tapTimes=[], beatTimes=[], exportStream=null, previewClickIndex=-1;
+const bpm=()=>Math.max(40,Math.min(240,Number($('bpm').value)||165));
+const offset=()=>Math.max(0,Number($('offset').value)||0);
+const fps=()=>Number($('fps').value);
+const beatSec=()=>60/bpm();
+function updateMetrics(){ $('interval').textContent=(beatSec()*1000).toFixed(1)+' ms';$('barTime').textContent=(beatSec()*4).toFixed(3)+' 秒';$('flashVal').textContent=$('flash').value; }
+function draw(time=0){
+ const W=canvas.width,H=canvas.height, step=beatSec(), local=time-offset(), n=local>=0?Math.floor(local/step): -1, within=local>=0?(local%step)/step:1;
+ const flashFrames=Number($('flash').value), flashDuration=flashFrames/fps();
+ const active=$('flashOn').checked && local>=0 && (local%step)<flashDuration;
+ ctx.fillStyle=active?'#fff':'#05070c';ctx.fillRect(0,0,W,H);
+ if(!active){
+  ctx.textAlign='center';ctx.textBaseline='middle';
+  if($('bpmOn').checked){ctx.fillStyle='#9aa8c2';ctx.font='700 34px system-ui';ctx.fillText('BPM '+bpm().toFixed(Number.isInteger(bpm())?0:1),W/2,150);}
+  if($('beatOn').checked){ctx.fillStyle='#fff';ctx.font='900 170px system-ui';ctx.fillText(n>=0?String((n%4)+1):'—',W/2,440);}
+  if($('barOn').checked){ctx.fillStyle='#aab8d0';ctx.font='700 42px system-ui';ctx.fillText(n>=0?'BAR '+String(Math.floor(n/4)+1).padStart(2,'0'):'READY',W/2,570);}
+  ctx.fillStyle='#60708d';ctx.font='600 22px system-ui';ctx.fillText('RHYTHM GUIDE',W/2,850);
+ } else {ctx.fillStyle='#111827';ctx.textAlign='center';ctx.font='900 54px system-ui';ctx.fillText('FLASH',W/2,H/2);}
+ $('beatStatus').textContent=n>=0?`BAR ${Math.floor(n/4)+1}  /  BEAT ${(n%4)+1}`:'READY';
+}
+function setStatus(s){$('playStatus').textContent=s}
+function stopPlayback(){cancelAnimationFrame(raf);raf=0;if(!audio.paused)audio.pause();if(audioCtx&&audioCtx.state==='running'&&audioCtx!==null){} $('playBtn').disabled=!file;$('stopBtn').disabled=true;setStatus('停止しました。');$('progress').style.width='0%';draw(0)}
+function tick(){if(audio.paused)return;const t=audio.currentTime;draw(t);const idx=Math.floor((t-offset())/beatSec());if(idx>=0&&idx!==previewClickIndex){previewClickIndex=idx;if(audioCtx&&audioCtx.state==='running')playClick(audioCtx,audioCtx.currentTime,idx%4===0)}$('progress').style.width=(audio.duration?100*t/audio.duration:0)+'%';setStatus(`${t.toFixed(2)} 秒 / ${(audio.duration||0).toFixed(2)} 秒`);raf=requestAnimationFrame(tick)}
+$('audioFile').addEventListener('change',async e=>{
+ const selected=e.target.files && e.target.files[0];if(!selected)return;
+ const lower=selected.name.toLowerCase();
+ if(!(/\\.(wav|mp3)$/.test(lower)) && !['audio/wav','audio/x-wav','audio/wave','audio/mpeg'].includes(selected.type)){
+  $('fileStatus').textContent='対応形式は WAV / MP3 です。別のファイルを選んでください。';e.target.value='';return;
+ }
+ file=selected;buffer=null;
+ if(objectUrl)URL.revokeObjectURL(objectUrl);
+ objectUrl=URL.createObjectURL(file);audio.src=objectUrl;audio.hidden=false;audio.load();
+ $('fileStatus').textContent=`読み込み中：${file.name} ・ ${(file.size/1048576).toFixed(1)} MB`;
+ $('analyzeBtn').disabled=true;$('playBtn').disabled=true;$('exportBtn').disabled=true;
+ try{
+  const AC=window.AudioContext||window.webkitAudioContext;
+  if(!AC)throw new Error('このブラウザは音声解析に対応していません');
+  if(audioCtx && audioCtx.state!=='closed')await audioCtx.close();
+  audioCtx=new AC();
+  const bytes=await file.arrayBuffer();
+  buffer=await audioCtx.decodeAudioData(bytes.slice(0));
+  $('fileStatus').textContent=`読み込み完了：${file.name} ・ ${(file.size/1048576).toFixed(1)} MB`;
+  $('analysisStatus').textContent=`音声解析OK：${buffer.duration.toFixed(2)}秒 / ${buffer.sampleRate}Hz / ${buffer.numberOfChannels}ch`;
+  $('analyzeBtn').disabled=false;$('playBtn').disabled=false;$('exportBtn').disabled=false;
+ }catch(err){
+  buffer=null;
+  $('fileStatus').textContent=`ファイルは選択されましたが、音声データを解析できませんでした：${err.message}`;
+  $('analysisStatus').textContent='別のWAV / MP3ファイルを試してください。ファイルが破損している場合や特殊なエンコードでは読み込めないことがあります。';
+  // Native audio playback may still work even if Web Audio decoding fails.
+  audio.addEventListener('canplay',()=>{$('playBtn').disabled=false;},{once:true});
+ }
+ draw(0);
+});
+async function analyze(){
+ if(!buffer){$('analysisStatus').textContent='この音源は解析できません。BPMを手動入力してください。';return}
+ $('analyzeBtn').disabled=true;$('analysisStatus').textContent='解析中…';
+ await new Promise(r=>setTimeout(r,30));
+ const sr=buffer.sampleRate, ch=buffer.numberOfChannels, len=buffer.length, hop=512, frame=1024;
+ const mono=new Float32Array(Math.ceil(len/hop));
+ for(let i=0,j=0;i<len;i+=hop,j++){let sum=0;for(let c=0;c<ch;c++){const d=buffer.getChannelData(c);for(let k=i;k<Math.min(i+hop,len);k++)sum+=d[k]*d[k];}mono[j]=Math.sqrt(sum/(Math.min(hop,len-i)*ch));}
+ const flux=new Float32Array(mono.length);for(let i=1;i<mono.length;i++)flux[i]=Math.max(0,mono[i]-mono[i-1]);
+ let mean=flux.reduce((a,b)=>a+b,0)/flux.length;let variance=flux.reduce((a,b)=>a+(b-mean)**2,0)/flux.length;let threshold=mean+Math.sqrt(variance)*.45;
+ let peaks=[];for(let i=2;i<flux.length-2;i++){if(flux[i]>threshold&&flux[i]>=flux[i-1]&&flux[i]>flux[i+1]){if(!peaks.length||i-peaks[peaks.length-1]>Math.round(.09*sr/hop))peaks.push(i);else if(flux[i]>flux[peaks[peaks.length-1]])peaks[peaks.length-1]=i;}}
+ if(peaks.length<8){$('analysisStatus').textContent='拍を十分に検出できませんでした。BPMを手動入力してください。';$('analyzeBtn').disabled=false;return}
+ let intervals=[];for(let i=1;i<peaks.length;i++){let d=(peaks[i]-peaks[i-1])*hop/sr;if(d>.22&&d<1.2)intervals.push(d);}
+ const hist=new Map();for(const d of intervals){for(const mult of [1,2,.5]){let b=Math.round(60/(d*mult));if(b>=40&&b<=240)hist.set(b,(hist.get(b)||0)+1);}}
+ const sorted=[...hist.entries()].sort((a,b)=>b[1]-a[1]);let estimate=sorted[0]?.[0]||165;
+ $('bpm').value=estimate;updateMetrics();
+ // Suggest first detected onset as the phase; user can adjust it.
+ $('offset').value=(peaks[0]*hop/sr).toFixed(3);
+ $('analysisStatus').textContent=`推定BPM：${estimate}（検出ピーク ${peaks.length}個）。耳とプレビューで確認してください。`;
+ $('analyzeBtn').disabled=false;draw(0);
+}
+$('analyzeBtn').addEventListener('click',analyze);
+$('tapBtn').addEventListener('click',()=>{const now=performance.now();tapTimes.push(now);if(tapTimes.length>8)tapTimes.shift();if(tapTimes.length>=3){let ds=[];for(let i=1;i<tapTimes.length;i++)ds.push(tapTimes[i]-tapTimes[i-1]);ds.sort((a,b)=>a-b);let med=ds[Math.floor(ds.length/2)];let v=60000/med;if(v>=40&&v<=240){$('bpm').value=v.toFixed(1);updateMetrics();$('analysisStatus').textContent='タップテンポを反映しました。';}}});
+function playClick(ctx,when,accent){if(!$('clickOn').checked)return;const vol=Number($('clickVol').value)/100*.22;let osc=ctx.createOscillator(),gain=ctx.createGain();const tone=$('clickTone').value;osc.type=tone==='beep'?'sine':'triangle';osc.frequency.value=tone==='wood'?(accent?1300:900):(accent?1800:1250);gain.gain.setValueAtTime(vol*(accent?1:.72),when);gain.gain.exponentialRampToValueAtTime(.0001,when+.035);osc.connect(gain);gain.connect(ctx.destination);if(mediaDest)gain.connect(mediaDest);osc.start(when);osc.stop(when+.04)}
+function scheduleClicks(ctx,startTime,duration,mediaOnly=false){const step=beatSec(), first=offset(), count=Math.ceil((duration-first)/step);for(let i=0;i<count;i++){let t=first+i*step;if(t<0||t>duration)continue;playClick(ctx,startTime+t, i%4===0);}}
+$('playBtn').addEventListener('click',async()=>{
+ if(!file)return;stopPlayback();if(!audioCtx){const AC=window.AudioContext||window.webkitAudioContext;audioCtx=new AC()}await audioCtx.resume();if(!sourceNode){sourceNode=audioCtx.createMediaElementSource(audio);sourceNode.connect(audioCtx.destination)}audio.currentTime=0;previewClickIndex=-1;await audio.play();$('playBtn').disabled=true;$('stopBtn').disabled=false;setStatus('再生中');tick();
+});
+$('stopBtn').addEventListener('click',stopPlayback);
+audio.addEventListener('ended',()=>{cancelAnimationFrame(raf);$('playBtn').disabled=false;$('stopBtn').disabled=true;draw(0);setStatus('再生終了')});
+['bpm','offset','flash','fps','flashOn','clickOn','beatOn','barOn','bpmOn'].forEach(id=>$(id).addEventListener('input',()=>{updateMetrics();draw(audio.currentTime||0)}));
+function chooseMime(){const list=['video/mp4;codecs=avc1.42E01E,mp4a.40.2','video/mp4','video/webm;codecs=vp9,opus','video/webm;codecs=vp8,opus','video/webm'];return list.find(x=>window.MediaRecorder&&MediaRecorder.isTypeSupported(x))||''}
+$('exportBtn').addEventListener('click',async()=>{
+ if(!file){return}
+ if(!canvas.captureStream||!window.MediaRecorder){$('exportStatus').textContent='このブラウザは動画の直接書き出しに対応していません。PC版Chromeなどでお試しください。';return}
+ $('exportBtn').disabled=true;$('exportStatus').textContent='動画を準備しています…';
+ try{
+  const AC=window.AudioContext||window.webkitAudioContext;const ac=audioCtx||new AC();await ac.resume();
+  const src=sourceNode||ac.createMediaElementSource(audio);sourceNode=src;const dest=ac.createMediaStreamDestination();src.connect(dest);src.connect(ac.destination);
+  mediaDest=dest;const stream=canvas.captureStream(fps());dest.stream.getAudioTracks().forEach(t=>stream.addTrack(t));
+  const mime=chooseMime();recorder=new MediaRecorder(stream,mime?{mimeType:mime}:undefined);let chunks=[];
+  recorder.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)};
+  recorder.onstop=()=>{const blob=new Blob(chunks,{type:recorder.mimeType||'video/webm'});const ext=blob.type.includes('mp4')?'mp4':'webm';const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download='beat-flash-guide.'+ext;a.click();setTimeout(()=>URL.revokeObjectURL(url),60000);$('exportStatus').textContent=`書き出し完了：${ext.toUpperCase()} / ${(blob.size/1048576).toFixed(1)} MB`; $('exportBtn').disabled=false;mediaDest=null;ac.close();};
+  recorder.start(250);audio.currentTime=0;
+  const dur=Number.isFinite(audio.duration)?audio.duration:buffer?.duration||0;
+  const start=ac.currentTime+.12;
+  // Render visual frames against the same media timeline as the audio.
+  let clickIndex=-1;
+  await audio.play();
+  const render=()=>{if(recorder.state!=='recording')return;let t=audio.currentTime;draw(t);let idx=Math.floor((t-offset())/beatSec());if(idx>=0&&idx!==clickIndex){clickIndex=idx;playClick(ac,ac.currentTime,idx%4===0)}if(t>=dur||audio.ended){audio.pause();draw(dur);recorder.stop();return}requestAnimationFrame(render)};
+  requestAnimationFrame(render);
+  $('exportStatus').textContent='リアルタイムで録画中。完了までこの画面を開いたままにしてください。';
+ }catch(err){$('exportStatus').textContent='書き出しに失敗：'+err.message;$('exportBtn').disabled=false;mediaDest=null}
+});
+updateMetrics();draw(0);
+})();
+</script>
+</body></html>

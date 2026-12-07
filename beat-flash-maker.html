@@ -48,8 +48,8 @@ footer{font-size:11px;color:#8290aa;margin-top:20px}
   <input class="file" id="audioFile" type="file" accept=".wav,.mp3,audio/wav,audio/x-wav,audio/wave,audio/mpeg" style="display:none">
   <div class="status" id="fileStatus">WAVまたはMP3音源を選択してください。</div>
   <audio id="audioPlayer" controls hidden></audio>
-  <div class="controls" style="margin-top:12px"><button id="analyzeBtn" disabled>♫ BPMを解析</button><button class="secondary" id="tapBtn">TAP TEMPO</button></div>
-  <div class="small" id="analysisStatus" style="margin-top:9px">自動解析は目安です。曲の途中でテンポが変わる場合は手動調整してください。</div>
+  <div class="controls" style="margin-top:12px"><button id="analyzeBtn" disabled>♫ BPMを精密解析</button><button class="secondary" id="tapBtn">TAP TEMPO</button></div>
+  <div class="small" id="analysisStatus" style="margin-top:9px">精密解析（スペクトル解析＋自己相関＋拍トラッキング）でBPMと最初の拍の位置を推定します。曲の途中でテンポが変わる場合は手動調整してください。</div>
  </div>
  <div class="card">
   <h2>02 / BEAT SETTINGS</h2>
@@ -76,6 +76,10 @@ footer{font-size:11px;color:#8290aa;margin-top:20px}
   <div class="row" style="margin-top:12px">
    <div><label for="clickTone">クリック音の種類</label><select id="clickTone"><option value="high">高いクリック</option><option value="wood">ウッドブロック</option><option value="beep">電子ビープ</option></select></div>
    <div><label for="clickVol">クリック音量</label><input id="clickVol" type="range" min="0" max="100" value="55"></div>
+  </div>
+  <div class="row" style="margin-top:10px">
+   <div><label for="musicVol">元の楽曲の音量 <b id="musicVolVal">80</b>%</label><input id="musicVol" type="range" min="0" max="100" value="80"></div>
+   <div><label>バランス表示</label><div class="small" id="balanceVal" style="font-size:14px;color:#dbe5f8">クリック 55 ： 楽曲 80</div></div>
   </div>
  </div>
  <div class="card">
@@ -107,7 +111,7 @@ footer{font-size:11px;color:#8290aa;margin-top:20px}
 (()=> {
 const $=id=>document.getElementById(id);
 const audio=$('audioPlayer'), canvas=$('screen'), ctx=canvas.getContext('2d');
-let file=null, buffer=null, objectUrl=null, raf=0, startedAt=0, pausedAt=0, audioCtx=null, sourceNode=null, mediaDest=null, recorder=null, tapTimes=[], beatTimes=[], exportStream=null, previewClickIndex=-1;
+let file=null, buffer=null, objectUrl=null, raf=0, startedAt=0, pausedAt=0, audioCtx=null, sourceNode=null, mediaDest=null, recorder=null, tapTimes=[], beatTimes=[], exportStream=null, previewClickIndex=-1, musicGain=null;
 const bpm=()=>Math.max(40,Math.min(240,Number($('bpm').value)||165));
 const offset=()=>Math.max(0,Number($('offset').value)||0);
 const fps=()=>Number($('fps').value);
@@ -160,32 +164,124 @@ $('audioFile').addEventListener('change',async e=>{
  }
  draw(0);
 });
+// === TEMPO ANALYSIS START ===
+function fftInPlace(re,im){
+ const n=re.length;
+ for(let i=1,j=0;i<n;i++){let bit=n>>1;for(;j&bit;bit>>=1)j^=bit;j^=bit;
+  if(i<j){let t=re[i];re[i]=re[j];re[j]=t;t=im[i];im[i]=im[j];im[j]=t;}}
+ for(let len=2;len<=n;len<<=1){const ang=-2*Math.PI/len;
+  for(let i=0;i<n;i+=len){for(let k=0;k<len/2;k++){
+   const wr=Math.cos(ang*k),wi=Math.sin(ang*k);
+   const ur=re[i+k],ui=im[i+k];
+   const xr=re[i+k+len/2],xi=im[i+k+len/2];
+   const vr=xr*wr-xi*wi,vi=xr*wi+xi*wr;
+   re[i+k]=ur+vr;im[i+k]=ui+vi;re[i+k+len/2]=ur-vr;im[i+k+len/2]=ui-vi;}}}
+}
+function detectTempo(buf){
+ const sr0=buf.sampleRate,ch=buf.numberOfChannels;
+ let ds=1;while(sr0/ds>26000)ds*=2;
+ const sr=sr0/ds;
+ const maxSamples=Math.min(buf.length,Math.floor(120*sr0));
+ const len=Math.floor(maxSamples/ds);
+ if(len<sr*4)return null;
+ const mono=new Float32Array(len);
+ for(let c=0;c<ch;c++){const d=buf.getChannelData(c);
+  for(let i=0;i<len;i++){let s=0;for(let k=0;k<ds;k++)s+=d[i*ds+k];mono[i]+=s/(ds*ch);}}
+ const W=1024,HOP=256,fd=HOP/sr;
+ const frames=Math.floor((len-W)/HOP);
+ if(frames<200)return null;
+ const win=new Float32Array(W);for(let i=0;i<W;i++)win[i]=0.5-0.5*Math.cos(2*Math.PI*i/(W-1));
+ const re=new Float32Array(W),im=new Float32Array(W);
+ let prev=null;const flux=new Float32Array(frames);
+ for(let f=0;f<frames;f++){const off=f*HOP;
+  for(let i=0;i<W;i++){re[i]=mono[off+i]*win[i];im[i]=0;}
+  fftInPlace(re,im);
+  let fl=0;const bins=W/2;const lowBins=Math.max(4,Math.round(260/(sr/W)));
+  if(prev){for(let k=1;k<bins;k++){const m=Math.sqrt(re[k]*re[k]+im[k]*im[k]);const d=m-prev[k];if(d>0)fl+=d*(k<lowBins?1:0.15);prev[k]=m;}}
+  else{prev=new Float32Array(bins);for(let k=1;k<bins;k++)prev[k]=Math.sqrt(re[k]*re[k]+im[k]*im[k]);}
+  flux[f]=fl;}
+ const R=Math.max(4,Math.round(0.5/fd));
+ const pre=new Float64Array(frames+1);for(let i=0;i<frames;i++)pre[i+1]=pre[i]+flux[i];
+ const nov=new Float32Array(frames);let mean=0;
+ for(let i=0;i<frames;i++){const a=Math.max(0,i-R),b=Math.min(frames,i+R+1);const m=(pre[b]-pre[a])/(b-a);nov[i]=Math.max(0,flux[i]-m);mean+=nov[i];}
+ mean/=frames;let sd=0;for(let i=0;i<frames;i++)sd+=(nov[i]-mean)*(nov[i]-mean);sd=Math.sqrt(sd/frames)||1;
+ for(let i=0;i<frames;i++)nov[i]/=sd;
+ const minLag=Math.max(2,Math.floor(60/240/fd)),maxLag=Math.min(frames>>1,Math.ceil(60/40/fd));
+ const ac=new Float64Array(maxLag+2);
+ let bestLag=-1,bestScore=-1;
+ for(let lag=minLag;lag<=maxLag;lag++){let s=0;for(let i=0;i<frames-lag;i++)s+=nov[i]*nov[i+lag];s/=frames-lag;ac[lag]=s;
+  const bpmL=60/(lag*fd);const prior=Math.exp(-0.5*Math.pow(Math.log2(bpmL/120)/0.95,2));
+  const score=s*prior;if(score>bestScore){bestScore=score;bestLag=lag;}}
+ if(bestLag<0)return null;
+ let period=bestLag;
+ {const a=ac[bestLag-1]||ac[bestLag],b=ac[bestLag],c=ac[bestLag+1]||ac[bestLag];const den=a-2*b+c;if(den!==0)period=bestLag+0.5*(a-c)/den;}
+ function track(P){
+  const lo=Math.max(1,Math.round(P*0.55)),hi=Math.round(P*1.45);
+  const dp=new Float32Array(frames),back=new Int32Array(frames);
+  for(let i=0;i<frames;i++){let best=-Infinity,bj=-1;
+   const tHi=Math.min(hi,i);
+   for(let tau=lo;tau<=tHi;tau++){const pen=1.5*Math.pow(Math.log2(tau/P),2);const v=dp[i-tau]-pen;if(v>best){best=v;bj=i-tau;}}
+   if(bj>=0){dp[i]=best+nov[i];back[i]=bj;}else{dp[i]=nov[i];back[i]=-1;}}
+  let end=frames-1,ev=-Infinity;const from=Math.max(0,frames-Math.ceil(P*2));
+  for(let i=from;i<frames;i++)if(dp[i]>ev){ev=dp[i];end=i;}
+  const beats=[];let cur=end;while(cur>=0){beats.push(cur);cur=back[cur];}
+  beats.reverse();return beats;
+ }
+ function fit(beats){
+  const n=beats.length;if(n<4)return null;
+  let sx=0,sy=0,sxx=0,sxy=0;for(let k=0;k<n;k++){sx+=k;sy+=beats[k];sxx+=k*k;sxy+=k*beats[k];}
+  const den=n*sxx-sx*sx;if(!den)return null;
+  const slope=(n*sxy-sx*sy)/den,icept=(sy-slope*sx)/n;
+  return{slope,icept,n};
+ }
+ function evaluate(P){
+  let b=track(P);let ff=fit(b);
+  if(ff&&ff.slope>0){b=track(ff.slope);ff=fit(b)||ff;}
+  if(!ff||ff.slope<=0)return null;
+  const bpmC=60/(ff.slope*fd);
+  if(bpmC<40||bpmC>240)return null;
+  let g=0,mid=0;for(let k=0;k<ff.n;k++){const fr=Math.round(ff.icept+ff.slope*k);if(fr>=0&&fr<frames)g+=nov[fr];const fm=Math.round(ff.icept+ff.slope*(k+0.5));if(fm>=0&&fm<frames)mid+=nov[fm];}
+  g/=ff.n;mid/=ff.n;
+  const prior=Math.exp(-0.5*Math.pow(Math.log2(bpmC/120)/0.75,2));
+  const contrast=Math.max(g-mid,0.05*g);
+  return{bpm:bpmC,offset:Math.max(0,ff.icept*fd+(W/2)/sr),beats:ff.n,confidence:g,score:contrast*prior};
+ }
+ let best=null;
+ for(const cand of [period,period*2,period/2]){
+  const bpmC=60/(cand*fd);if(bpmC<40||bpmC>240)continue;
+  const r=evaluate(cand);if(r&&(!best||r.score>best.score))best=r;
+ }
+ if(!best)return{bpm:60/(period*fd),offset:0,beats:0,confidence:0};
+ return best;
+}
+// === TEMPO ANALYSIS END ===
 async function analyze(){
  if(!buffer){$('analysisStatus').textContent='この音源は解析できません。BPMを手動入力してください。';return}
- $('analyzeBtn').disabled=true;$('analysisStatus').textContent='解析中…';
+ $('analyzeBtn').disabled=true;$('analysisStatus').textContent='精密解析中…（スペクトル解析＋自己相関＋拍トラッキング）';
  await new Promise(r=>setTimeout(r,30));
- const sr=buffer.sampleRate, ch=buffer.numberOfChannels, len=buffer.length, hop=512, frame=1024;
- const mono=new Float32Array(Math.ceil(len/hop));
- for(let i=0,j=0;i<len;i+=hop,j++){let sum=0;for(let c=0;c<ch;c++){const d=buffer.getChannelData(c);for(let k=i;k<Math.min(i+hop,len);k++)sum+=d[k]*d[k];}mono[j]=Math.sqrt(sum/(Math.min(hop,len-i)*ch));}
- const flux=new Float32Array(mono.length);for(let i=1;i<mono.length;i++)flux[i]=Math.max(0,mono[i]-mono[i-1]);
- let mean=flux.reduce((a,b)=>a+b,0)/flux.length;let variance=flux.reduce((a,b)=>a+(b-mean)**2,0)/flux.length;let threshold=mean+Math.sqrt(variance)*.45;
- let peaks=[];for(let i=2;i<flux.length-2;i++){if(flux[i]>threshold&&flux[i]>=flux[i-1]&&flux[i]>flux[i+1]){if(!peaks.length||i-peaks[peaks.length-1]>Math.round(.09*sr/hop))peaks.push(i);else if(flux[i]>flux[peaks[peaks.length-1]])peaks[peaks.length-1]=i;}}
- if(peaks.length<8){$('analysisStatus').textContent='拍を十分に検出できませんでした。BPMを手動入力してください。';$('analyzeBtn').disabled=false;return}
- let intervals=[];for(let i=1;i<peaks.length;i++){let d=(peaks[i]-peaks[i-1])*hop/sr;if(d>.22&&d<1.2)intervals.push(d);}
- const hist=new Map();for(const d of intervals){for(const mult of [1,2,.5]){let b=Math.round(60/(d*mult));if(b>=40&&b<=240)hist.set(b,(hist.get(b)||0)+1);}}
- const sorted=[...hist.entries()].sort((a,b)=>b[1]-a[1]);let estimate=sorted[0]?.[0]||165;
- $('bpm').value=estimate;updateMetrics();
- // Suggest first detected onset as the phase; user can adjust it.
- $('offset').value=(peaks[0]*hop/sr).toFixed(3);
- $('analysisStatus').textContent=`推定BPM：${estimate}（検出ピーク ${peaks.length}個）。耳とプレビューで確認してください。`;
+ try{
+  const res=detectTempo(buffer);
+  if(!res){$('analysisStatus').textContent='拍を十分に検出できませんでした。BPMを手動入力してください。';}
+  else{
+   $('bpm').value=res.bpm.toFixed(1);
+   if(res.beats>=4)$('offset').value=res.offset.toFixed(3);
+   updateMetrics();
+   $('analysisStatus').textContent=`精密解析：推定BPM ${res.bpm.toFixed(1)}（検出した拍 ${res.beats}個）。プレビューで耳と目で最終確認してください。`;
+  }
+ }catch(err){$('analysisStatus').textContent='解析に失敗しました：'+err.message;}
  $('analyzeBtn').disabled=false;draw(0);
 }
 $('analyzeBtn').addEventListener('click',analyze);
+
 $('tapBtn').addEventListener('click',()=>{const now=performance.now();tapTimes.push(now);if(tapTimes.length>8)tapTimes.shift();if(tapTimes.length>=3){let ds=[];for(let i=1;i<tapTimes.length;i++)ds.push(tapTimes[i]-tapTimes[i-1]);ds.sort((a,b)=>a-b);let med=ds[Math.floor(ds.length/2)];let v=60000/med;if(v>=40&&v<=240){$('bpm').value=v.toFixed(1);updateMetrics();$('analysisStatus').textContent='タップテンポを反映しました。';}}});
 function playClick(ctx,when,accent){if(!$('clickOn').checked)return;const vol=Number($('clickVol').value)/100*.22;let osc=ctx.createOscillator(),gain=ctx.createGain();const tone=$('clickTone').value;osc.type=tone==='beep'?'sine':'triangle';osc.frequency.value=tone==='wood'?(accent?1300:900):(accent?1800:1250);gain.gain.setValueAtTime(vol*(accent?1:.72),when);gain.gain.exponentialRampToValueAtTime(.0001,when+.035);osc.connect(gain);gain.connect(ctx.destination);if(mediaDest)gain.connect(mediaDest);osc.start(when);osc.stop(when+.04)}
 function scheduleClicks(ctx,startTime,duration,mediaOnly=false){const step=beatSec(), first=offset(), count=Math.ceil((duration-first)/step);for(let i=0;i<count;i++){let t=first+i*step;if(t<0||t>duration)continue;playClick(ctx,startTime+t, i%4===0);}}
+const musicLevel=()=>Number($('musicVol').value)/100;
+function updateBalance(){$('musicVolVal').textContent=$('musicVol').value;$('balanceVal').textContent=`クリック ${$('clickVol').value} ： 楽曲 ${$('musicVol').value}`;audio.volume=musicLevel();if(musicGain)musicGain.gain.value=musicLevel();}
+$('musicVol').addEventListener('input',updateBalance);
+$('clickVol').addEventListener('input',updateBalance);
 $('playBtn').addEventListener('click',async()=>{
- if(!file)return;stopPlayback();if(!audioCtx){const AC=window.AudioContext||window.webkitAudioContext;audioCtx=new AC()}await audioCtx.resume();if(!sourceNode){sourceNode=audioCtx.createMediaElementSource(audio);sourceNode.connect(audioCtx.destination)}audio.currentTime=0;previewClickIndex=-1;await audio.play();$('playBtn').disabled=true;$('stopBtn').disabled=false;setStatus('再生中');tick();
+ if(!file)return;stopPlayback();if(!audioCtx){const AC=window.AudioContext||window.webkitAudioContext;audioCtx=new AC()}await audioCtx.resume();if(!sourceNode){sourceNode=audioCtx.createMediaElementSource(audio)}try{sourceNode.disconnect()}catch(e){}if(!musicGain||musicGain.context!==sourceNode.context){musicGain=sourceNode.context.createGain()}musicGain.gain.value=musicLevel();sourceNode.connect(musicGain);musicGain.connect(sourceNode.context.destination);audio.currentTime=0;previewClickIndex=-1;await audio.play();$('playBtn').disabled=true;$('stopBtn').disabled=false;setStatus('再生中');tick();
 });
 $('stopBtn').addEventListener('click',stopPlayback);
 audio.addEventListener('ended',()=>{cancelAnimationFrame(raf);$('playBtn').disabled=false;$('stopBtn').disabled=true;draw(0);setStatus('再生終了')});
@@ -197,7 +293,7 @@ $('exportBtn').addEventListener('click',async()=>{
  $('exportBtn').disabled=true;$('exportStatus').textContent='動画を準備しています…';
  try{
   const AC=window.AudioContext||window.webkitAudioContext;const ac=audioCtx||new AC();await ac.resume();
-  const src=sourceNode||ac.createMediaElementSource(audio);sourceNode=src;const dest=ac.createMediaStreamDestination();src.connect(dest);src.connect(ac.destination);
+  const src=sourceNode||ac.createMediaElementSource(audio);sourceNode=src;const dest=ac.createMediaStreamDestination();const mg=ac.createGain();mg.gain.value=musicLevel();src.connect(mg);mg.connect(dest);mg.connect(ac.destination);
   mediaDest=dest;const stream=canvas.captureStream(fps());dest.stream.getAudioTracks().forEach(t=>stream.addTrack(t));
   const mime=chooseMime();recorder=new MediaRecorder(stream,mime?{mimeType:mime}:undefined);let chunks=[];
   recorder.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)};
@@ -213,7 +309,7 @@ $('exportBtn').addEventListener('click',async()=>{
   $('exportStatus').textContent='リアルタイムで録画中。完了までこの画面を開いたままにしてください。';
  }catch(err){$('exportStatus').textContent='書き出しに失敗：'+err.message;$('exportBtn').disabled=false;mediaDest=null}
 });
-updateMetrics();draw(0);
+updateMetrics();updateBalance();draw(0);
 })();
 </script>
 </body></html>
